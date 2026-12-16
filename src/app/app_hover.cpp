@@ -95,7 +95,8 @@ void UpdatePaneHoverActivation(AppState& s, const ui::WindowViewModel& vm,
                                const ui::HitTestResult& hit, POINT point, WPARAM buttons) {
     // Passive pointer movement must never arm the pane focus timer.
     constexpr bool kActivatePaneOnHover = false;
-    const int target = kActivatePaneOnHover ? PaneHoverTarget(s,vm,hit,point,buttons) : -1;
+    if constexpr (!kActivatePaneOnHover) { CancelPaneHover(s.hwnd); return; }
+    const int target = PaneHoverTarget(s,vm,hit,point,buttons);
     if (target < 0) { CancelPaneHover(s.hwnd); return; }
     const auto pending = reinterpret_cast<INT_PTR>(GetPropW(s.hwnd,kPaneHoverTarget));
     if (pending == target+1) return;
