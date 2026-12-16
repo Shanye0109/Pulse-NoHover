@@ -347,8 +347,8 @@ void CheckPaneHover(AppState& s, Report& log) {
         log.Check(!loading,"pane contents finish loading before hover selection check");
     };
     POINT original_cursor{}; GetCursorPos(&original_cursor);
-    auto dwell = [&] {
-        const auto until = GetTickCount64()+260;
+    auto dwell = [&](DWORD milliseconds = 260) {
+        const auto until = GetTickCount64()+milliseconds;
         while (GetTickCount64()<until) {
             MSG message{};
             while (PeekMessageW(&message,nullptr,0,0,PM_REMOVE)) { TranslateMessage(&message); DispatchMessageW(&message); }
@@ -370,12 +370,13 @@ void CheckPaneHover(AppState& s, Report& log) {
         ApplyLayoutPreset(s,layout);
         settle();
         const auto vm = BuildVm(s);
-        bool focused = true, unchanged = true;
+        const auto* initial_pane = s.pane;
+        bool retained = initial_pane != nullptr, unchanged = true;
         for (size_t i=0;i<vm.pane_slots.size();++i) {
             auto* pane = PaneAtSlot(s,static_cast<int>(i));
             const auto revision = pane->ActiveTab()->selection_revision;
             move(static_cast<int>(i));
-            if (s.pane != pane) {
+            if (s.pane != initial_pane) {
                 const auto current = BuildVm(s);
                 const auto r = current.pane_slots[i].rect;
                 const auto hit = s.renderer.HitTest(current,D2D1::RectF(0,0,(float)s.compositor.Width(),(float)s.compositor.Height()),
@@ -385,10 +386,10 @@ void CheckPaneHover(AppState& s, Report& log) {
                 std::fprintf(log.file,"bounds=%.0f,%.0f,%.0f,%.0f viewport=%u,%u scale=%.1f\n",
                     r.left,r.top,r.right,r.bottom,s.compositor.Width(),s.compositor.Height(),s.scale);
             }
-            focused &= s.pane == pane;
+            retained &= s.pane == initial_pane;
             unchanged &= pane->ActiveTab()->selection_revision == revision;
         }
-        log.Check(focused,"pointer movement activates every visible pane");
+        log.Check(retained,"pointer movement preserves the active pane across all visible panes");
         log.Check(unchanged,"hover never selects or clears files");
     }
     ApplyLayoutPreset(s,app::LayoutPreset::TwoVertical);
@@ -403,7 +404,7 @@ void CheckPaneHover(AppState& s, Report& log) {
     POINT screen = toolbar; ClientToScreen(s.hwnd,&screen); SetCursorPos(screen.x,screen.y);
     HandleMouseMove(&s,s.hwnd,WM_MOUSEMOVE,0,MAKELPARAM(toolbar.x,toolbar.y));
     dwell();
-    log.Check(s.pane==source,"passing neighbor en route to current toolbar cancels activation");
+    log.Check(s.pane==source,"passing neighbor en route to current toolbar retains current pane");
     const auto peer = vm.pane_slots[1].rect;
     for (float x : {peer.left+3*s.scale,peer.right-3*s.scale}) {
         POINT point{static_cast<LONG>(x),static_cast<LONG>((peer.top+peer.bottom)/2)};
@@ -428,7 +429,14 @@ void CheckPaneHover(AppState& s, Report& log) {
     s.filterEditing=true; move(1); s.filterEditing=false;
     log.Check(s.pane==source,"expanded filter retains its pane");
     move(1);
-    log.Check(s.pane==PaneAtSlot(s,1),"hover activation resumes after editing or dragging");
+    log.Check(s.pane==source,"hover retains source after editing or dragging");
+    dwell(3000);
+    log.Check(s.pane==source,"prolonged hover keeps the original pane active");
+    const auto click = MAKELPARAM(static_cast<int>((peer.left+peer.right)*0.5f),
+                                  static_cast<int>(peer.bottom-24*s.scale));
+    HandleLButtonDown(&s,s.hwnd,WM_LBUTTONDOWN,MK_LBUTTON,click);
+    HandleLButtonUp(&s,s.hwnd,WM_LBUTTONUP,0,click);
+    log.Check(s.pane==PaneAtSlot(s,1),"click activates the hovered pane");
     SetCursorPos(original_cursor.x,original_cursor.y);
 
     CheckItemGrip(s, log);
