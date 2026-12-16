@@ -25,6 +25,7 @@
 #include "../ui/ui_renderer.h"
 #include "../ui/view_layout.h"
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
@@ -355,15 +356,30 @@ void CheckPaneHover(AppState& s, Report& log) {
             Sleep(5);
         }
     };
+    auto list_point = [&](int slot) -> POINT {
+        const auto vm = BuildVm(s, false);
+        const auto& pane = vm.pane_slots[static_cast<size_t>(slot)];
+        const auto list = s.renderer.PaneListRect(pane.pane, pane.rect);
+        const auto bounds = D2D1::RectF(0,0,static_cast<float>(s.compositor.Width()),
+                                      static_cast<float>(s.compositor.Height()));
+        // Avoid floating controls and first-run hints that can cover the list.
+        for (float fy : {0.4f, 0.2f, 0.7f}) for (float fx : {0.35f, 0.5f, 0.75f}) {
+            const float x = std::floor(list.left+(list.right-list.left)*fx);
+            const float y = std::floor(list.top+(list.bottom-list.top)*fy);
+            const auto hit = s.renderer.HitTest(vm,bounds,x,y);
+            if (hit.pane_index == slot && (hit.region == ui::HitTestResult::Row || hit.region == ui::HitTestResult::Pane))
+                return {static_cast<LONG>(x),static_cast<LONG>(y)};
+        }
+        log.Check(false,"a visible file list point is available in the requested pane");
+        return {-1,-1};
+    };
     auto move = [&](int slot, WPARAM buttons = 0, bool wait = true) {
-        const auto vm = BuildVm(s);
-        const auto r = vm.pane_slots[static_cast<size_t>(slot)].rect;
-        const int x = static_cast<int>((r.left+r.right)*0.5f);
-        const int y = static_cast<int>(r.bottom-24*s.scale);
-        POINT screen{x,y}; ClientToScreen(s.hwnd,&screen); SetCursorPos(screen.x,screen.y);
+        const auto point = list_point(slot);
+        POINT screen=point; ClientToScreen(s.hwnd,&screen); SetCursorPos(screen.x,screen.y);
         s.hoverPoint = {-1,-1};
-        HandleMouseMove(&s,s.hwnd,WM_MOUSEMOVE,buttons,MAKELPARAM(x,y));
+        HandleMouseMove(&s,s.hwnd,WM_MOUSEMOVE,buttons,MAKELPARAM(point.x,point.y));
         if (wait && !buttons) dwell();
+        return point;
     };
     for (const auto layout : {app::LayoutPreset::TwoVertical, app::LayoutPreset::TwoHorizontal,
                               app::LayoutPreset::Three, app::LayoutPreset::FourGrid}) {
@@ -375,12 +391,12 @@ void CheckPaneHover(AppState& s, Report& log) {
         for (size_t i=0;i<vm.pane_slots.size();++i) {
             auto* pane = PaneAtSlot(s,static_cast<int>(i));
             const auto revision = pane->ActiveTab()->selection_revision;
-            move(static_cast<int>(i));
+            const auto point = move(static_cast<int>(i));
             if (s.pane != initial_pane) {
                 const auto current = BuildVm(s);
                 const auto r = current.pane_slots[i].rect;
                 const auto hit = s.renderer.HitTest(current,D2D1::RectF(0,0,(float)s.compositor.Width(),(float)s.compositor.Height()),
-                    (r.left+r.right)*0.5f,r.bottom-24*s.scale);
+                    static_cast<float>(point.x),static_cast<float>(point.y));
                 std::fprintf(log.file,"layout=%d slot=%zu hit=%d pane=%d focus=%d capture=%d\n",
                     (int)layout,i,(int)hit.region,hit.pane_index,GetFocus()==s.hwnd,GetCapture()!=nullptr);
                 std::fprintf(log.file,"bounds=%.0f,%.0f,%.0f,%.0f viewport=%u,%u scale=%.1f\n",
@@ -428,12 +444,11 @@ void CheckPaneHover(AppState& s, Report& log) {
     DestroyWindow(edit); SetFocus(s.hwnd);
     s.filterEditing=true; move(1); s.filterEditing=false;
     log.Check(s.pane==source,"expanded filter retains its pane");
-    move(1);
+    const auto hovered = move(1);
     log.Check(s.pane==source,"hover retains source after editing or dragging");
     dwell(3000);
     log.Check(s.pane==source,"prolonged hover keeps the original pane active");
-    const auto click = MAKELPARAM(static_cast<int>((peer.left+peer.right)*0.5f),
-                                  static_cast<int>(peer.bottom-24*s.scale));
+    const auto click = MAKELPARAM(hovered.x,hovered.y);
     HandleLButtonDown(&s,s.hwnd,WM_LBUTTONDOWN,MK_LBUTTON,click);
     HandleLButtonUp(&s,s.hwnd,WM_LBUTTONUP,0,click);
     log.Check(s.pane==PaneAtSlot(s,1),"click activates the hovered pane");
@@ -545,8 +560,9 @@ void CheckItemGrip(AppState& s, Report& log) {
         const int x=static_cast<int>(cell.left+(cell.right-cell.left)*0.65f);
         const int y=static_cast<int>((cell.top+cell.bottom)*0.5f);
         HandleLButtonDown(&s,s.hwnd,WM_LBUTTONDOWN,MK_LBUTTON,MAKELPARAM(x,y));
-        log.Check(s.listSelection.PendingBand() && !s.listSelection.PendingFile(),
-            "pressing selected non-text area arms marquee instead of dragging files");
+        // PointInHitItemGrip treats the entire selected row as a file drag grip.
+        log.Check(s.listSelection.PendingFile() && !s.listSelection.PendingBand() && tab->SelectedCount()==2,
+            "pressing selected row whitespace arms file drag and preserves multi-selection");
         ReleaseCapture();
         HandleCaptureChanged(&s,s.hwnd,WM_CAPTURECHANGED,0,0);
         tab->ClearSelection();

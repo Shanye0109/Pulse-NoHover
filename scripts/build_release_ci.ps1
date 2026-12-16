@@ -78,11 +78,19 @@ exit /b %errorlevel%
 & $batch
 if ($LASTEXITCODE -ne 0) { throw 'Release compilation failed' }
 if (-not $SkipTests) {
+    $releaseTestFailures = [System.Collections.Generic.List[string]]::new()
+    function Record-ReleaseTestFailure([string]$message) {
+        $releaseTestFailures.Add($message)
+        Write-Output "[FAIL] $message"
+    }
     # Run the pane input regression while the test hooks are still present.
     $paneLog = Join-Path $build 'pane-hover.log'
     $profileDir = New-Item -ItemType Directory -Path (Join-Path $build 'pane-hover-profile') -Force
-    $probe = [Diagnostics.ProcessStartInfo]::new((Join-Path $build 'pulse.exe'), '--test-instance')
+    $fixture = New-Item -ItemType Directory -Path (Join-Path $build 'pane-hover-folder') -Force
+    $probe = [Diagnostics.ProcessStartInfo]::new((Join-Path $build 'pulse.exe'))
     $probe.UseShellExecute = $false
+    $probe.ArgumentList.Add('--test-instance')
+    $probe.ArgumentList.Add($fixture.FullName)
     $probe.Environment['PULSE_TEST_DATA_DIR'] = $profileDir.FullName
     $probe.Environment['PULSE_TEST_WINDOW_MANAGEMENT'] = $paneLog
     $probe.Environment['PULSE_TEST_PANE_HOVER_ONLY'] = '1'
@@ -90,18 +98,14 @@ if (-not $SkipTests) {
     $process = [Diagnostics.Process]::Start($probe)
     if (-not $process.WaitForExit(90000)) {
         $process.Kill()
-        throw 'Pane hover regression timed out'
+        $process.WaitForExit()
+        Record-ReleaseTestFailure 'Pane hover regression timed out'
+    } elseif ($process.ExitCode -ne 0 -or -not (Test-Path -LiteralPath $paneLog) -or
+              -not (Select-String -LiteralPath $paneLog -Pattern '^Failures: 0$' -Quiet)) {
+        Record-ReleaseTestFailure 'Pane hover regression failed'
     }
-    Get-Content -LiteralPath $paneLog
-    if ($process.ExitCode -ne 0 -or -not (Select-String -LiteralPath $paneLog -Pattern '^Failures: 0$' -Quiet)) {
-        throw 'Pane hover regression failed'
-    }
+    Get-Content -LiteralPath $paneLog -ErrorAction SilentlyContinue
 
-    $releaseTestFailures = [System.Collections.Generic.List[string]]::new()
-    function Record-ReleaseTestFailure([string]$message) {
-        $releaseTestFailures.Add($message)
-        Write-Output "[FAIL] $message"
-    }
     foreach ($testName in $testNames) {
         & (Join-Path $build "$testName.exe")
         if ($LASTEXITCODE -ne 0) { Record-ReleaseTestFailure "$testName failed" }
