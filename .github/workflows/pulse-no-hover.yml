@@ -1,0 +1,46 @@
+name: Pulse No Hover (Windows)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build, test and package Windows x64
+        shell: pwsh
+        run: ./scripts/build_release_ci.ps1 -Channel windows
+      - name: Record installer checksum
+        shell: pwsh
+        run: |
+          $version = (Get-Content version.txt -Raw).Trim()
+          $file = Get-Item -LiteralPath "dist/PulseSetup-$version.exe"
+          $hash = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash
+          "$hash *$($file.Name)" | Tee-Object -FilePath "$($file.FullName).sha256" | Add-Content $env:GITHUB_STEP_SUMMARY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Pulse-NoHover-Windows-x64
+          path: |
+            dist/PulseSetup-*.exe
+            dist/PulseSetup-*.exe.sha256
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dialog-pack-windows
+          path: dist/dialog-pack-windows/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: diagnostics-windows
+          path: |
+            bench_data/selftest_1b2_last.log
+            build-ci/*.log
+          if-no-files-found: ignore

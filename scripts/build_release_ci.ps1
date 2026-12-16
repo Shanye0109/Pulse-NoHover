@@ -78,6 +78,25 @@ exit /b %errorlevel%
 & $batch
 if ($LASTEXITCODE -ne 0) { throw 'Release compilation failed' }
 if (-not $SkipTests) {
+    # Run the pane input regression while the test hooks are still present.
+    $paneLog = Join-Path $build 'pane-hover.log'
+    $profileDir = New-Item -ItemType Directory -Path (Join-Path $build 'pane-hover-profile') -Force
+    $probe = [Diagnostics.ProcessStartInfo]::new((Join-Path $build 'pulse.exe'), '--test-instance')
+    $probe.UseShellExecute = $false
+    $probe.Environment['PULSE_TEST_DATA_DIR'] = $profileDir.FullName
+    $probe.Environment['PULSE_TEST_WINDOW_MANAGEMENT'] = $paneLog
+    $probe.Environment['PULSE_TEST_PANE_HOVER_ONLY'] = '1'
+    Remove-Item -LiteralPath $paneLog -ErrorAction SilentlyContinue
+    $process = [Diagnostics.Process]::Start($probe)
+    if (-not $process.WaitForExit(90000)) {
+        $process.Kill()
+        throw 'Pane hover regression timed out'
+    }
+    Get-Content -LiteralPath $paneLog
+    if ($process.ExitCode -ne 0 -or -not (Select-String -LiteralPath $paneLog -Pattern '^Failures: 0$' -Quiet)) {
+        throw 'Pane hover regression failed'
+    }
+
     $releaseTestFailures = [System.Collections.Generic.List[string]]::new()
     function Record-ReleaseTestFailure([string]$message) {
         $releaseTestFailures.Add($message)
