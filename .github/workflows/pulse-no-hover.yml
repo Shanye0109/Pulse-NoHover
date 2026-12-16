@@ -52,6 +52,43 @@ jobs:
           $report
           if ($report -notcontains 'Failures: 0' -or $report -match '^\[FAIL\]') { throw 'Pane assertions failed' }
           if ($code -ne 0) { throw "Pane probe exited with $code after writing its report" }
+      - name: Identify failing module and nearby Pulse symbols without uploading memory dumps
+        if: failure() && steps.compile.outcome == 'success'
+        shell: python
+        run: |
+          import bisect, pathlib, re, struct
+          build = pathlib.Path("build-ci")
+          for dump in (build/"pane-hover-profile/Diagnostics/Crashes").glob("*.dmp"):
+              data = dump.read_bytes()
+              def fields(offset, fmt):
+                  return struct.unpack_from("<"+fmt, data, offset)
+              count, directory = fields(8, "II")
+              streams = {kind: pos for kind, size, pos in (fields(directory+12*i,"III") for i in range(count))}
+              tid, = fields(streams[6], "I")
+              ip, = fields(streams[6]+24, "Q")
+              bases = {}
+              for i in range(fields(streams[4], "I")[0]):
+                  addr, size, name = fields(streams[4]+4+108*i, "QI8xI")
+                  length, = fields(name, "I")
+                  module = pathlib.Path(data[name+4:name+4+length].decode("utf-16le")).name.lower()
+                  bases[module] = (addr, size)
+                  if addr <= ip < addr+size:
+                      print("Faulting module", module, hex(ip-addr))
+              base, size = bases["pulse.exe"]
+              lines = (build/"pulse.map").read_text(errors="replace")
+              origin = int(re.search(r"Preferred load address is\s+(\w+)", lines)[1], 16)
+              syms = sorted((int(address,16)-origin,sym) for sym,address in
+                  re.findall(r"^\s+0001:[\da-fA-F]+\s+(\S+)\s+([\da-fA-F]{16})\s+f", lines, re.M))
+              for i in range(fields(streams[3], "I")[0]):
+                  thread, length, pos = fields(streams[3]+4+48*i, "I28xII")
+                  if thread != tid:
+                      continue
+                  print("Nearby Pulse symbols on the exception thread")
+                  for address in [ip, *fields(pos, f"{min(length//8, 1024)}Q")]:
+                      if base <= address < base+size:
+                          index = bisect.bisect_right(syms,(address-base,"~"))-1
+                          if index >= 0 and address-base-syms[index][0] < 65536:
+                              print(syms[index][1][:128], hex(address-base-syms[index][0]))
       - name: Test layout, dialog takeover and preview integrity
         if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
         shell: pwsh

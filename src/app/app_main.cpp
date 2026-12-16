@@ -7449,6 +7449,11 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR, int nCmdShow) {
         CleanupWindowArrange();
         DestroyWindow(hwnd);
         ReleaseWindowStatesAtExit();
+        if (GetEnvironmentVariableW(L"PULSE_TEST_PANE_HOVER_ONLY", nullptr, 0)) {
+            // Release the probe's window callbacks and COM objects while OLE is still active.
+            state.core.host.Destroy();
+            state_storage.reset();
+        }
         OleUninitialize();
         return result;
     }
