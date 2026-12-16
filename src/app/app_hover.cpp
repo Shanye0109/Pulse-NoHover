@@ -23,10 +23,7 @@ void CancelPaneHover(HWND hwnd) {
 }
 int PaneHoverTarget(AppState& s, const ui::WindowViewModel& vm, const ui::HitTestResult& hit,
                     POINT point, WPARAM buttons) {
-    // Keep keyboard focus on the current pane during passive pointer movement.
-    constexpr bool kActivatePaneOnHover = false;
-    if (!kActivatePaneOnHover || HoverPreviewHoldsPointer(s, point) ||
-        vm.pane_slots.size() < 2 || hit.pane_index < 0 ||
+    if (HoverPreviewHoldsPointer(s, point) || vm.pane_slots.size() < 2 || hit.pane_index < 0 ||
         hit.pane_index >= static_cast<int>(vm.pane_slots.size()) ||
         GetForegroundWindow() != s.hwnd || GetFocus() != s.hwnd || GetCapture() ||
         (buttons & (MK_LBUTTON|MK_RBUTTON|MK_MBUTTON|MK_XBUTTON1|MK_XBUTTON2)) ||
@@ -96,7 +93,9 @@ ScopedDeferScrolledHover::~ScopedDeferScrolledHover() noexcept {
 }
 void UpdatePaneHoverActivation(AppState& s, const ui::WindowViewModel& vm,
                                const ui::HitTestResult& hit, POINT point, WPARAM buttons) {
-    const int target = PaneHoverTarget(s,vm,hit,point,buttons);
+    // Passive pointer movement must never arm the pane focus timer.
+    constexpr bool kActivatePaneOnHover = false;
+    const int target = kActivatePaneOnHover ? PaneHoverTarget(s,vm,hit,point,buttons) : -1;
     if (target < 0) { CancelPaneHover(s.hwnd); return; }
     const auto pending = reinterpret_cast<INT_PTR>(GetPropW(s.hwnd,kPaneHoverTarget));
     if (pending == target+1) return;
