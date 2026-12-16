@@ -15,6 +15,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Build Windows x64 with pane test hooks
+        id: compile
         shell: pwsh
         run: ./scripts/build_release_ci.ps1 -Channel windows -BuildPaneTestsOnly
       - name: Test pane hover, clicks, selection and drag gestures
@@ -27,8 +28,11 @@ jobs:
           $probe = [Diagnostics.ProcessStartInfo]::new("$build/pulse.exe")
           $probe.UseShellExecute = $false
           $probe.ArgumentList.Add('--test-instance')
+          $probe.ArgumentList.Add('--shot')
+          $probe.ArgumentList.Add("$build/pane-hover.png")
           $probe.ArgumentList.Add($fixture.FullName)
           $probe.Environment['PULSE_TEST_DATA_DIR'] = $profileDir.FullName
+          $probe.Environment['PULSE_TEST_OPS_DIAGNOSTICS'] = '1'
           $probe.Environment['PULSE_TEST_WINDOW_MANAGEMENT'] = $log
           $probe.Environment['PULSE_TEST_PANE_HOVER_ONLY'] = '1'
           $process = [Diagnostics.Process]::Start($probe)
@@ -37,11 +41,19 @@ jobs:
             $process.WaitForExit()
             throw 'Pane hover regression timed out'
           }
-          Get-Content -LiteralPath $log
-          if ($process.ExitCode -ne 0 -or -not (Select-String -LiteralPath $log -Pattern '^Failures: 0$' -Quiet)) {
-            throw 'Pane hover regression failed'
+          $code = $process.ExitCode
+          Write-Output ('Pane probe exit code {0} (0x{0:X8})' -f $code)
+          if ($code) {
+            Get-ChildItem "$profileDir/Diagnostics/Crashes" -Filter '*.json' -ErrorAction SilentlyContinue |
+              ForEach-Object { Get-Content -LiteralPath $_.FullName -Raw | ConvertFrom-Json } |
+              Select-Object exception_code, context, breadcrumbs | Format-List
           }
+          $report = Get-Content -LiteralPath $log
+          $report
+          if ($report -notcontains 'Failures: 0' -or $report -match '^\[FAIL\]') { throw 'Pane assertions failed' }
+          if ($code -ne 0) { throw "Pane probe exited with $code after writing its report" }
       - name: Test layout, dialog takeover and preview integrity
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
         shell: pwsh
         run: |
           foreach ($mode in '--layout-active-pane', '--layout-search-prefs') {
@@ -53,6 +65,7 @@ jobs:
             if ($LASTEXITCODE) { throw "$test failed" }
           }
       - name: Rebuild without test hooks, verify packs and create the full installer
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
         shell: pwsh
         run: ./scripts/build_release_ci.ps1 -Channel windows -SkipTests
       - name: Record installer checksum
