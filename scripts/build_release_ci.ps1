@@ -2,7 +2,8 @@
 param(
     [ValidateSet('windows', 'win81')][string]$Channel = 'windows',
     [string]$BuildDir = 'build-ci',
-    [switch]$SkipTests
+    [switch]$SkipTests,
+    [switch]$BuildPaneTestsOnly
 )
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
@@ -57,7 +58,11 @@ $testTargets = (@('pulse', 'pulse_index_engine_test', 'pulse_index_host_stress',
     'pulse_preview_test', 'pulse_preview_handler_probe', 'pulse_playback_controls_test', 'pulse_ops_test',
     'pulse_content_paging_test') + $testNames) -join ' '
 $testConfiguration = '-DPULSE_WITH_SELFTEST=ON -DPULSE_BUILD_PROGRESS_UI_TESTS=ON'
-if ($SkipTests) {
+if ($BuildPaneTestsOnly) {
+    if ($SkipTests) { throw 'Choose either pane probes or a production build' }
+    $testTargets = 'pulse pulse_app_controllers_test pulse_dialogs_test pulse_dialog_pack_test pulse_preview_integrity_test'
+    $testConfiguration = '-DPULSE_WITH_SELFTEST=OFF -DPULSE_WITH_TEST_HOOKS=ON -DPULSE_BUILD_PROGRESS_UI_TESTS=OFF'
+} elseif ($SkipTests) {
     Write-Output 'Quick release: reuse local test results; build production only and retain all payload/pack/compatibility checks.'
     $testTargets = 'pulse'
     $testConfiguration = '-DPULSE_WITH_SELFTEST=OFF -DPULSE_WITH_TEST_HOOKS=OFF -DPULSE_BUILD_PROGRESS_UI_TESTS=OFF'
@@ -77,35 +82,13 @@ exit /b %errorlevel%
 "@ | Set-Content -LiteralPath $batch -Encoding ascii
 & $batch
 if ($LASTEXITCODE -ne 0) { throw 'Release compilation failed' }
+if ($BuildPaneTestsOnly) { return }
 if (-not $SkipTests) {
     $releaseTestFailures = [System.Collections.Generic.List[string]]::new()
     function Record-ReleaseTestFailure([string]$message) {
         $releaseTestFailures.Add($message)
         Write-Output "[FAIL] $message"
     }
-    # Run the pane input regression while the test hooks are still present.
-    $paneLog = Join-Path $build 'pane-hover.log'
-    $profileDir = New-Item -ItemType Directory -Path (Join-Path $build 'pane-hover-profile') -Force
-    $fixture = New-Item -ItemType Directory -Path (Join-Path $build 'pane-hover-folder') -Force
-    $probe = [Diagnostics.ProcessStartInfo]::new((Join-Path $build 'pulse.exe'))
-    $probe.UseShellExecute = $false
-    $probe.ArgumentList.Add('--test-instance')
-    $probe.ArgumentList.Add($fixture.FullName)
-    $probe.Environment['PULSE_TEST_DATA_DIR'] = $profileDir.FullName
-    $probe.Environment['PULSE_TEST_WINDOW_MANAGEMENT'] = $paneLog
-    $probe.Environment['PULSE_TEST_PANE_HOVER_ONLY'] = '1'
-    Remove-Item -LiteralPath $paneLog -ErrorAction SilentlyContinue
-    $process = [Diagnostics.Process]::Start($probe)
-    if (-not $process.WaitForExit(90000)) {
-        $process.Kill()
-        $process.WaitForExit()
-        Record-ReleaseTestFailure 'Pane hover regression timed out'
-    } elseif ($process.ExitCode -ne 0 -or -not (Test-Path -LiteralPath $paneLog) -or
-              -not (Select-String -LiteralPath $paneLog -Pattern '^Failures: 0$' -Quiet)) {
-        Record-ReleaseTestFailure 'Pane hover regression failed'
-    }
-    Get-Content -LiteralPath $paneLog -ErrorAction SilentlyContinue
-
     foreach ($testName in $testNames) {
         & (Join-Path $build "$testName.exe")
         if ($LASTEXITCODE -ne 0) { Record-ReleaseTestFailure "$testName failed" }

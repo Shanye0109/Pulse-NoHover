@@ -14,9 +14,47 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Build, test and package Windows x64
+      - name: Build Windows x64 with pane test hooks
         shell: pwsh
-        run: ./scripts/build_release_ci.ps1 -Channel windows
+        run: ./scripts/build_release_ci.ps1 -Channel windows -BuildPaneTestsOnly
+      - name: Test pane hover, clicks, selection and drag gestures
+        shell: pwsh
+        run: |
+          $build = (Resolve-Path build-ci).Path
+          $log = Join-Path $build 'pane-hover.log'
+          $profileDir = New-Item -ItemType Directory -Path "$build/pane-hover-profile"
+          $fixture = New-Item -ItemType Directory -Path "$build/pane-hover-folder"
+          $probe = [Diagnostics.ProcessStartInfo]::new("$build/pulse.exe")
+          $probe.UseShellExecute = $false
+          $probe.ArgumentList.Add('--test-instance')
+          $probe.ArgumentList.Add($fixture.FullName)
+          $probe.Environment['PULSE_TEST_DATA_DIR'] = $profileDir.FullName
+          $probe.Environment['PULSE_TEST_WINDOW_MANAGEMENT'] = $log
+          $probe.Environment['PULSE_TEST_PANE_HOVER_ONLY'] = '1'
+          $process = [Diagnostics.Process]::Start($probe)
+          if (-not $process.WaitForExit(90000)) {
+            $process.Kill()
+            $process.WaitForExit()
+            throw 'Pane hover regression timed out'
+          }
+          Get-Content -LiteralPath $log
+          if ($process.ExitCode -ne 0 -or -not (Select-String -LiteralPath $log -Pattern '^Failures: 0$' -Quiet)) {
+            throw 'Pane hover regression failed'
+          }
+      - name: Test layout, dialog takeover and preview integrity
+        shell: pwsh
+        run: |
+          foreach ($mode in '--layout-active-pane', '--layout-search-prefs') {
+            ./build-ci/pulse_app_controllers_test.exe $mode
+            if ($LASTEXITCODE) { throw "Layout test failed ($mode)" }
+          }
+          foreach ($test in 'pulse_dialogs_test', 'pulse_dialog_pack_test', 'pulse_preview_integrity_test') {
+            & "./build-ci/$test.exe"
+            if ($LASTEXITCODE) { throw "$test failed" }
+          }
+      - name: Rebuild without test hooks, verify packs and create the full installer
+        shell: pwsh
+        run: ./scripts/build_release_ci.ps1 -Channel windows -SkipTests
       - name: Record installer checksum
         shell: pwsh
         run: |

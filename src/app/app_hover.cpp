@@ -95,14 +95,17 @@ void UpdatePaneHoverActivation(AppState& s, const ui::WindowViewModel& vm,
                                const ui::HitTestResult& hit, POINT point, WPARAM buttons) {
     // Passive pointer movement must never arm the pane focus timer.
     constexpr bool kActivatePaneOnHover = false;
-    if constexpr (!kActivatePaneOnHover) { CancelPaneHover(s.hwnd); return; }
-    const int target = PaneHoverTarget(s,vm,hit,point,buttons);
-    if (target < 0) { CancelPaneHover(s.hwnd); return; }
-    const auto pending = reinterpret_cast<INT_PTR>(GetPropW(s.hwnd,kPaneHoverTarget));
-    if (pending == target+1) return;
-    CancelPaneHover(s.hwnd);
-    if (SetPropW(s.hwnd,kPaneHoverTarget,reinterpret_cast<HANDLE>(static_cast<INT_PTR>(target+1)))) {
-        if (!SetTimer(s.hwnd,kPaneHoverTimer,200,ActivateHoveredPane)) RemovePropW(s.hwnd,kPaneHoverTarget);
+    if constexpr (kActivatePaneOnHover) {
+        const int target = PaneHoverTarget(s,vm,hit,point,buttons);
+        if (target < 0) { CancelPaneHover(s.hwnd); return; }
+        const auto pending = reinterpret_cast<INT_PTR>(GetPropW(s.hwnd,kPaneHoverTarget));
+        if (pending == target+1) return;
+        CancelPaneHover(s.hwnd);
+        if (SetPropW(s.hwnd,kPaneHoverTarget,reinterpret_cast<HANDLE>(static_cast<INT_PTR>(target+1)))) {
+            if (!SetTimer(s.hwnd,kPaneHoverTimer,200,ActivateHoveredPane)) RemovePropW(s.hwnd,kPaneHoverTarget);
+        }
+    } else {
+        CancelPaneHover(s.hwnd);
     }
 }
 bool UpdatePointerHover(AppState& s, const ui::HitTestResult& pointer_hit, POINT point) {

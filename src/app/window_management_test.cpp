@@ -328,6 +328,9 @@ void CheckGlobalSearchRouting(AppState& s, Report& log) {
 }
 void CheckPaneHover(AppState& s, Report& log) {
     s.appPrefs.persist = false;
+    // The first-run comparison tip can cover the bottom-right list in split layouts.
+    s.teachTip = s.teachCandidate = -1;
+    s.teachShownThisSession = true;
     ShowWindow(s.hwnd, SW_SHOWNORMAL);
     SetForegroundWindow(s.hwnd);
     SetFocus(s.hwnd);
@@ -370,6 +373,9 @@ void CheckPaneHover(AppState& s, Report& log) {
             if (hit.pane_index == slot && (hit.region == ui::HitTestResult::Row || hit.region == ui::HitTestResult::Pane))
                 return {static_cast<LONG>(x),static_cast<LONG>(y)};
         }
+        const auto hit = s.renderer.HitTest(vm,bounds,(list.left+list.right)/2,(list.top+list.bottom)/2);
+        std::fprintf(log.file,"slot=%d list=%.0f,%.0f,%.0f,%.0f center hit=%d pane=%d\n",
+            slot,list.left,list.top,list.right,list.bottom,static_cast<int>(hit.region),hit.pane_index);
         log.Check(false,"a visible file list point is available in the requested pane");
         return {-1,-1};
     };
@@ -387,7 +393,7 @@ void CheckPaneHover(AppState& s, Report& log) {
         settle();
         const auto vm = BuildVm(s);
         const auto* initial_pane = s.pane;
-        bool retained = initial_pane != nullptr, unchanged = true;
+        bool retained = initial_pane && vm.pane_slots.size() == app::LayoutPresetCount(layout), unchanged = true;
         for (size_t i=0;i<vm.pane_slots.size();++i) {
             auto* pane = PaneAtSlot(s,static_cast<int>(i));
             const auto revision = pane->ActiveTab()->selection_revision;
